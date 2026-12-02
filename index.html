@@ -357,10 +357,15 @@ function fmtMonths(n) {
   if (m) parts.push(m + (m === 1 ? ' mes' : ' meses'));
   return parts.join(' y ');
 }
+/* Ahorro real: ingresos menos gastos de los meses cerrados.
+   Deja afuera los intereses automáticos (la proyección ya los suma con la tasa)
+   y el primer mes de uso, que siempre queda a medias. */
 function avgSaving() {
   const now = today().slice(0, 7), by = {};
+  const firsts = S.moves.map(m => m.date.slice(0, 7)).concat(Object.keys(S.snapshots || {})).sort();
+  const first = firsts[0];
   for (const m of S.moves) {
-    const k = m.date.slice(0, 7); if (k >= now || m.type === 'transfer') continue;
+    const k = m.date.slice(0, 7); if (k >= now || k === first || m.type === 'transfer' || m.auto) continue;
     by[k] = (by[k] || 0) + (m.type === 'ingreso' ? 1 : -1) * moveARS(m);
   }
   const ks = Object.keys(by).sort().slice(-3);
@@ -557,7 +562,7 @@ function vCasa() {
       <div class="grid2"><div><label>Ahorro mensual ($)</label><input type="text" inputmode="decimal" data-set="ahorro" value="${num(cfg('ahorro'))}"></div>
       <div><label>Suba mensual del dólar (%)</label><input type="text" inputmode="decimal" data-set="dev" value="${num(dev, 1)}"></div></div>
       <label>Parte del ahorro que pasa a dólares (%)</label><input type="text" inputmode="decimal" data-set="pctUsd" value="${num(cfg('pctUsd'))}">
-      ${avg ? '<div class="hint">Tu ahorro real promedio (' + (avg.n === 1 ? 'último mes' : 'últimos ' + avg.n + ' meses') + '): ' + ars(avg.v) + ' <button class="chip" style="margin:6px 0 0" data-act="useAvg">Usar este valor</button></div>' : ''}
+      ${avg ? '<div class="hint">Tu ahorro real promedio, sin intereses (' + (avg.n === 1 ? 'último mes' : 'últimos ' + avg.n + ' meses') + '): ' + ars(avg.v) + ' <button class="chip" style="margin:6px 0 0" data-act="useAvg">Usar este valor</button></div>' : ''}
       <div class="hint">Tus pesos rinden en promedio ${num(weightedTna(), 1)} % anual (sin contar las cuentas que no rinden, como la de gastos); los dólares, nada. Supone ahorro y tasas constantes: es una estimación, no una promesa.</div></div>
     ${vResultados()}
     <div class="card"><label style="margin-top:0">Dólar oficial (venta)</label><input type="text" inputmode="decimal" data-set="tc" value="${num(st.tc, 2)}">
