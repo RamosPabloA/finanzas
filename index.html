@@ -267,9 +267,18 @@ function accrue() {
   }
   S.settings.intAt = t; save(); return true;
 }
-function weightedTna() {
+/* Tasa promedio de las cuentas en pesos QUE RINDEN, ponderada por saldo.
+   Las cuentas sin rendimiento (caja de ahorro para gastos) se tratan como plata de paso:
+   si entrara el sueldo ahí, no debe bajar la tasa con la que se proyectan todos los pesos. */
+function weightedTna(day, rates) {
   let s = 0, w = 0;
-  for (const a of S.accounts) if (a.cur === 'ARS') { const b = Math.max(0, balance(a)); s += b * (Number(a.tna) || 0); w += b; }
+  for (const a of S.accounts) {
+    if (a.cur !== 'ARS') continue;
+    const t = rates && rates[a.id] !== undefined ? Number(rates[a.id]) : (Number(a.tna) || 0);
+    if (t <= 0) continue;
+    const b = Math.max(0, day ? balanceAsOf(a, day) : balance(a));
+    s += b * t; w += b;
+  }
   return w ? s / w : 0;
 }
 function monthsToGoal(dev) {
@@ -292,7 +301,8 @@ function monthDiff(a, b) { return (Number(b.slice(0, 4)) - Number(a.slice(0, 4))
 function takeSnapshot() {
   if (!S.snapshots) S.snapshots = {};
   const key = today().slice(0, 7);
-  S.snapshots[key] = {tc: tc(), tna: weightedTna(), dev: Number(cfg('dev')) || 0, ahorro: cfg('ahorro'),
+  const rates = {}; for (const a of S.accounts) if (a.cur === 'ARS') rates[a.id] = Number(a.tna) || 0;
+  S.snapshots[key] = {tc: tc(), rates, dev: Number(cfg('dev')) || 0, ahorro: cfg('ahorro'),
     pctUsd: cfg('pctUsd'), meta: Number(S.settings.meta) || 0, at: today()};
   save();
 }
@@ -300,8 +310,9 @@ function snapResult(key) {
   const s = S.snapshots[key], cur = key === today().slice(0, 7), day = cur ? today() : lastDay(key);
   let pesos = 0, dolares = 0;
   for (const a of S.accounts) { const b = balanceAsOf(a, day); if (a.cur === 'USD') dolares += b; else pesos += b; }
-  const n = calcMonths(Object.assign({}, s, {pesos, dolares}));
-  return {key, cur, s, pesos, dolares, usd: dolares + pesos / s.tc, n, eta: n === Infinity ? null : addMonths(key, n)};
+  const tna = weightedTna(day, cur ? null : s.rates);
+  const n = calcMonths(Object.assign({}, s, {pesos, dolares, tna}));
+  return {key, cur, s, pesos, dolares, tna, usd: dolares + pesos / s.tc, n, eta: n === Infinity ? null : addMonths(key, n)};
 }
 function vResultados() {
   const keys = Object.keys(S.snapshots || {}).sort();
@@ -320,20 +331,22 @@ function vResultados() {
         badge = d > 0 ? `<b class="am pos">Adelantaste ${d === 1 ? '1 mes' : d + ' meses'}</b>`
           : d < 0 ? `<b class="am neg">Te atrasaste ${-d === 1 ? '1 mes' : -d + ' meses'}</b>`
           : '<b>Según lo planeado</b>';
-        delta += `<div class="kv"><span>Fecha de llegada</span>${badge}</div>`;
+        delta += `<div class="kv"><span>Fecha de llegada${r.cur ? ' (provisorio)' : ''}</span>${badge}</div>`;
       }
       const ch = ['ahorro', 'dev', 'pctUsd', 'meta'].some(k => Number(r.s[k]) !== Number(prev.s[k]));
       if (ch) delta += '<div class="hint">Cambiaste los supuestos (ahorro, suba del dólar, parte en dólares o meta): parte de la diferencia viene de eso.</div>';
+      if (Math.abs(r.tna - prev.tna) >= 0.5) delta += `<div class="hint">La tasa promedio de tus pesos pasó de ${num(prev.tna, 1)} % a ${num(r.tna, 1)} %: parte de la diferencia viene de eso, no de tu ahorro.</div>`;
     }
     h += `<div style="padding:10px 0;border-top:1px solid var(--line)">
       <div style="display:flex;justify-content:space-between;gap:10px"><b style="text-transform:capitalize">${mLabel(r.key)}${r.cur ? ' <small style="color:var(--mut);font-weight:400;text-transform:none">(en curso)</small>' : ''}</b>
       <b>${usd(r.usd)}</b></div>
       <div class="kv"><span>Avance hacia la meta</span><b>${num(Math.min(100, r.usd / (r.s.meta || 1) * 100), 1)} %</b></div>
       <div class="kv"><span>Tiempo estimado</span><b>${fmtMonths(r.n)}</b></div>
+      <div class="kv"><span>Calculado con</span><b style="font-weight:400;color:var(--mut)">tasa ${num(r.tna, 1)} % · dólar ${ars(r.s.tc)}</b></div>
       ${r.eta ? `<div class="kv"><span>Llegada estimada</span><b style="text-transform:capitalize">${mLabel(r.eta)}</b></div>` : ''}
       ${delta}</div>`;
   });
-  h += '<div class="hint">Cada mes se guarda una foto al cierre. «Según lo planeado» significa que la fecha de llegada no se movió: avanzaste justo lo previsto. Si se adelanta, el mes fue mejor que el plan; si se atrasa, peor. El total en dólares de cada mes usa la cotización de ese mes.</div></div>';
+  h += '<div class="hint">El mes en curso es provisorio: cambia a medida que cargás ingresos y gastos, y queda firme al cierre. Cada mes se guarda una foto al cierre. «Según lo planeado» significa que la fecha de llegada no se movió: avanzaste justo lo previsto. Si se adelanta, el mes fue mejor que el plan; si se atrasa, peor. El total en dólares de cada mes usa la cotización de ese mes.</div></div>';
   return h;
 }
 function fmtMonths(n) {
@@ -545,7 +558,7 @@ function vCasa() {
       <div><label>Suba mensual del dólar (%)</label><input type="text" inputmode="decimal" data-set="dev" value="${num(dev, 1)}"></div></div>
       <label>Parte del ahorro que pasa a dólares (%)</label><input type="text" inputmode="decimal" data-set="pctUsd" value="${num(cfg('pctUsd'))}">
       ${avg ? '<div class="hint">Tu ahorro real promedio (' + (avg.n === 1 ? 'último mes' : 'últimos ' + avg.n + ' meses') + '): ' + ars(avg.v) + ' <button class="chip" style="margin:6px 0 0" data-act="useAvg">Usar este valor</button></div>' : ''}
-      <div class="hint">Tus pesos rinden en promedio ${num(weightedTna(), 1)} % anual; los dólares, nada. Supone ahorro y tasas constantes: es una estimación, no una promesa.</div></div>
+      <div class="hint">Tus pesos rinden en promedio ${num(weightedTna(), 1)} % anual (sin contar las cuentas que no rinden, como la de gastos); los dólares, nada. Supone ahorro y tasas constantes: es una estimación, no una promesa.</div></div>
     ${vResultados()}
     <div class="card"><label style="margin-top:0">Dólar oficial (venta)</label><input type="text" inputmode="decimal" data-set="tc" value="${num(st.tc, 2)}">
       <div class="hint">${st.tcAt ? 'Actualizado solo el ' + new Date(st.tcAt).toLocaleString('es-AR', {day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit'}) : 'Cargado a mano'}</div>
