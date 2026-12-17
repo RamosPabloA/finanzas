@@ -358,14 +358,20 @@ function fmtMonths(n) {
   return parts.join(' y ');
 }
 /* Ahorro real: ingresos menos gastos de los meses cerrados.
-   Deja afuera los intereses automáticos (la proyección ya los suma con la tasa)
+   Deja afuera los intereses, automáticos o cargados a mano (la proyección ya los suma con la tasa)
    y el primer mes de uso, que siempre queda a medias. */
+function isInterest(m) {
+  if (m.type !== 'ingreso') return false;
+  const c = cat(m.categoryId); if (!c) return false;
+  const n = c.name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+  return n === 'interes' || n === 'intereses';
+}
 function avgSaving() {
   const now = today().slice(0, 7), by = {};
   const firsts = S.moves.map(m => m.date.slice(0, 7)).concat(Object.keys(S.snapshots || {})).sort();
   const first = firsts[0];
   for (const m of S.moves) {
-    const k = m.date.slice(0, 7); if (k >= now || k === first || m.type === 'transfer' || m.auto) continue;
+    const k = m.date.slice(0, 7); if (k >= now || k === first || m.type === 'transfer' || m.auto || isInterest(m)) continue;
     by[k] = (by[k] || 0) + (m.type === 'ingreso' ? 1 : -1) * moveARS(m);
   }
   const ks = Object.keys(by).sort().slice(-3);
